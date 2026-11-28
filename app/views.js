@@ -1,43 +1,88 @@
-// HTML for each page, built from the deal data. Every value is escaped before it goes into the page.
+// HTML for DealHound's pages, built from the deal data. Every value is escaped
+// before it goes into the page. Prices are shown from the data; the discount is
+// computed from the two prices so the numbers always add up.
 
-const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const usd = (n) => `$${n.toLocaleString('en-US')}`;
-const percentOff = (d) => Math.round((1 - d.price / d.was) * 100);
-const day = (iso) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC';
+import { escape, usd, percentOff, saved, checkedAt, VERDICTS } from './format.js';
 
-export function rows(deals, query) {
-  const q = query.trim().toLowerCase();
-  const shown = deals.filter((d) => q === '' || `${d.title} ${d.store} ${d.category}`.toLowerCase().includes(q));
-  if (shown.length === 0) return '<li>No deal matches.</li>';
-  return shown
-    .map(
-      (d) => `<li>
-  <a href="#/deal/${encodeURIComponent(d.id)}">${escape(d.title)}</a>
-  <span>${escape(d.store)}</span>
-  <span>${usd(d.price)} <s>${usd(d.was)}</s></span>
-  <span>${percentOff(d)}% off</span>
-</li>`,
-    )
-    .join('');
+function priceLine(d) {
+  const per = d.per ? ` <span class="per">/${escape(d.per)}</span>` : '';
+  return `<p class="price">${usd(d.price)}${per} <s>${usd(d.was)}${per}</s></p>`;
 }
 
-export function list(deals) {
-  return `<h1>Black Friday deals</h1>
-<p><label>Search <input type="search"></label></p>
-<ul class="deals">${rows(deals, '')}</ul>`;
+function verdictBadge(d) {
+  const v = VERDICTS[d.verdict];
+  return `<span class="verdict verdict-${d.verdict}" title="${escape(v.hint)}">${escape(v.label)}</span>`;
 }
 
-export function deal(d) {
-  return `<p><a href="#/">&larr; All deals</a></p>
-<h1>${escape(d.title)}</h1>
-<dl>
-  <dt>Store</dt><dd>${escape(d.store)}</dd>
-  <dt>Category</dt><dd>${escape(d.category)}</dd>
-  <dt>Price</dt><dd>${usd(d.price)}, usually ${usd(d.was)} (${percentOff(d)}% off)</dd>
-  <dt>Checked</dt><dd>${day(d.checked)}</dd>
-  <dt>Read in</dt><dd>${escape(d.source)}</dd>
-</dl>
-<p><a href="${escape(d.url)}" rel="noopener">Find it at ${escape(d.store)}</a></p>`;
+function alsoText(d) {
+  if (!d.also || d.also.length === 0) return '';
+  const byPrice = new Map();
+  for (const a of d.also) {
+    if (!byPrice.has(a.price)) byPrice.set(a.price, []);
+    byPrice.get(a.price).push(a.store);
+  }
+  return [...byPrice.entries()]
+    .map(([price, stores]) => `${usd(price)} at ${stores.map(escape).join(' and ')}`)
+    .join(' &middot; ');
+}
+
+function alsoLine(d) {
+  const text = alsoText(d);
+  return text === '' ? '' : `<p class="also">Also ${text}</p>`;
+}
+
+export function card(d) {
+  return `<article class="deal" id="deal-${escape(d.id)}">
+  <div class="deal-top">
+    <span class="off">${percentOff(d)}% off</span>
+    ${verdictBadge(d)}
+  </div>
+  <h3><a href="#/deal/${encodeURIComponent(d.id)}">${escape(d.title)}</a></h3>
+  <p class="meta">${escape(d.store)} &middot; ${escape(d.category)}</p>
+  ${priceLine(d)}
+  <p class="save">You save ${usd(saved(d))}</p>
+  <p class="note">${escape(d.note)}</p>
+  ${alsoLine(d)}
+  <p class="checked">Checked ${checkedAt(d.checked)} &middot; ${escape(d.source)}</p>
+  <p><a class="buy" href="${escape(d.url)}" rel="noopener">View at ${escape(d.store)} &rarr;</a></p>
+</article>`;
+}
+
+export function rows(list) {
+  if (list.length === 0) {
+    return '<p class="empty">No deal matches those filters. Try clearing the search or widening the discount.</p>';
+  }
+  return list.map(card).join('\n');
+}
+
+export function statsLine(total, shown) {
+  return shown === total
+    ? `<p class="count">Showing all ${total} deals</p>`
+    : `<p class="count">Showing ${shown} of ${total} deals</p>`;
+}
+
+export function detail(d) {
+  const v = VERDICTS[d.verdict];
+  return `<p class="back"><a href="#/">&larr; All deals</a></p>
+<article class="detail">
+  <div class="deal-top">
+    <span class="off">${percentOff(d)}% off</span>
+    ${verdictBadge(d)}
+  </div>
+  <h1>${escape(d.title)}</h1>
+  <dl>
+    <dt>Store</dt><dd>${escape(d.store)}</dd>
+    <dt>Category</dt><dd>${escape(d.category)}</dd>
+    <dt>Sale price</dt><dd>${usd(d.price)}${d.per ? ` per ${escape(d.per)}` : ''}</dd>
+    <dt>Usual price</dt><dd>${usd(d.was)}${d.per ? ` per ${escape(d.per)}` : ''}</dd>
+    <dt>You save</dt><dd>${usd(saved(d))} (${percentOff(d)}% off)</dd>
+    <dt>Is it really a deal?</dt><dd><strong>${escape(v.label)}.</strong> ${escape(d.note)} ${escape(v.hint)}</dd>
+    ${d.also ? `<dt>Same product elsewhere</dt><dd>${alsoText(d)}</dd>` : ''}
+    <dt>Price checked</dt><dd>${checkedAt(d.checked)}</dd>
+    <dt>Read in</dt><dd>${escape(d.source)}</dd>
+  </dl>
+  <p><a class="buy" href="${escape(d.url)}" rel="noopener">View it at ${escape(d.store)} &rarr;</a></p>
+</article>`;
 }
 
 export function missing() {
